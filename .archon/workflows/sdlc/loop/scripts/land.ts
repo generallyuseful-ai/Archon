@@ -154,6 +154,50 @@ if (view.code !== 0) {
   }
 }
 
+/**
+ * Wait for the required checks on the commit about to merge (sigma-ref #1449). GitHub refuses a
+ * merge while they are pending (`the base branch policy prohibits the merge`), and a head the
+ * reviewer or this gate just pushed has none yet. The names come from the pull request's required
+ * checks; their states are read on `commit` itself, since right after a push the pull request can
+ * still report the previous head's results.
+ */
+const CHECKS_WAIT_MS = (Number(trimmed(process.env.LAND_CHECKS_WAIT_S)) || 1800) * 1000;
+const CHECKS_POLL_MS = (Number(trimmed(process.env.LAND_CHECKS_POLL_S)) || 30) * 1000;
+// A repository with no required checks reports none; after this long the gate stops waiting for the list.
+const CHECKS_APPEAR_MS = Math.min(180_000, CHECKS_WAIT_MS);
+function awaitRequiredChecks(commit: string): { failed: string[]; pending: string[] } {
+  const repo = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(prUrl)?.[1] ?? '';
+  const start = Date.now();
+  for (;;) {
+    const req = run(['gh', 'pr', 'checks', prUrl, '--required', '--json', 'name']);
+    let names: string[] = [];
+    try {
+      names = (JSON.parse(req.out || '[]') as { name: string }[]).map(c => c.name);
+    } catch {
+      names = [];
+    }
+    const elapsed = Date.now() - start;
+    if (names.length === 0 && elapsed >= CHECKS_APPEAR_MS) return { failed: [], pending: [] };
+    const runs = repo === '' ? null : run(['gh', 'api', `repos/${repo}/commits/${commit}/check-runs?per_page=100`, '--jq', '.check_runs[] | [.name, .status, (.conclusion // "")] | @tsv']);
+    const state = new Map<string, { status: string; conclusion: string }>();
+    for (const line of (runs?.out ?? '').split('\n')) {
+      const [name, status, conclusion] = line.split('\t');
+      if (name && !state.has(name)) state.set(name, { status: status ?? '', conclusion: conclusion ?? '' });
+    }
+    const failed: string[] = [];
+    const pending: string[] = [];
+    for (const name of names) {
+      const s = state.get(name);
+      if (s === undefined || s.status !== 'completed') pending.push(name);
+      else if (!['success', 'skipped', 'neutral'].includes(s.conclusion)) failed.push(`${name} (${s.conclusion})`);
+    }
+    if (failed.length > 0) return { failed, pending: [] };
+    if (names.length > 0 && pending.length === 0) return { failed: [], pending: [] };
+    if (elapsed >= CHECKS_WAIT_MS) return { failed: [], pending: names.length > 0 ? pending : ['(none reported yet)'] };
+    Bun.sleepSync(CHECKS_POLL_MS);
+  }
+}
+
 const comment = (body: string): void => {
   if (prUrl !== '') run(['gh', 'pr', 'comment', prUrl, '--body', body]);
 };
@@ -166,6 +210,17 @@ if (alreadyMerged) {
   comment(`Loop review: not merged (route: ${route}). The merge gate refused the reviewer's merge:\n\n${list}\n\nThe next lap continues this pull request.`);
   emit({ outcome: 'refused', reason: refusals.join('; ') });
 } else {
+  const checks = awaitRequiredChecks(landSha);
+  if (checks.failed.length > 0) {
+    comment(`Loop review: not merged (route: ${route}). Required check(s) failed on ${landSha.slice(0, 12)}: ${checks.failed.join(', ')}. The next lap continues this pull request.`);
+    emit({ outcome: 'refused', reason: `required checks failed on ${landSha}: ${checks.failed.join(', ')}` });
+  } else if (checks.pending.length > 0) {
+    comment(`Loop review: waiting on CI (route: ${route}). The review and the gate's record checks held, but required check(s) ${checks.pending.join(', ')} had not reported on ${landSha.slice(0, 12)} after ${Math.round(CHECKS_WAIT_MS / 60000)} min. The next lap merges this commit once they pass.`);
+    emit({ outcome: 'refused', reason: `required checks pending on ${landSha}: ${checks.pending.join(', ')}` });
+  } else landMerge();
+}
+
+function landMerge(): void {
   const merged = run(['gh', 'pr', 'merge', prUrl, '--squash', '--match-head-commit', landSha]);
   if (merged.code !== 0) {
     const why = merged.err.trim().slice(0, 300);
