@@ -26,7 +26,7 @@ import {
   untestedMerge,
 } from '../../.shared/merge-gate.ts';
 import { protectedFiles } from '../../.shared/protected-paths.ts';
-import { heldBy } from '../../.shared/workable.ts';
+import { heldBy, ownerApproval } from '../../.shared/workable.ts';
 
 const prUrl = trimmed(process.env.INPUTS_PR);
 const named = trimmed(process.env.INPUTS_SHA);
@@ -82,13 +82,28 @@ const owned = protectedFiles(text(process.env.INPUTS_PROTECTED_PATHS), prFiles);
 if (owned === 'invalid') refusals.push('protected_paths cannot be read, so a change to an owner-only file cannot be ruled out');
 else if (owned.length > 0) refusals.push(`it changes ${owned.slice(0, 5).join(', ')}, which only the owner changes; the owner merges it by hand if it is intended`);
 
-// A pull request a decision comment holds out of the loop never merges through it (sigma-ref #1459).
+// A pull request a decision comment holds out of the loop never merges through it (sigma-ref #1459),
+// and a change to the product's contract waits for the owner's approval (sigma-ref #1607).
 const discussion = prUrl === '' ? null : run(['gh', 'pr', 'view', prUrl, '--json', 'comments']);
-if (discussion?.code !== 0) {
+const prComments =
+  discussion?.code === 0
+    ? ((JSON.parse(discussion.out) as { comments?: { body: string; createdAt: string }[] }).comments ?? [])
+    : null;
+if (prComments === null) {
   refusals.push('its comments cannot be read, so a decision holding it cannot be ruled out');
 } else {
-  const held = heldBy((JSON.parse(discussion.out) as { comments?: { body: string; createdAt: string }[] }).comments ?? []);
+  const held = heldBy(prComments);
   if (held !== null) refusals.push(`a decision holds it (${held.slice(0, 120)}); a later decision that does not begin \`hold\` lifts it`);
+}
+let contractWait = false;
+const contract = protectedFiles(text(process.env.INPUTS_CONTRACT_PATHS), prFiles);
+if (contract === 'invalid') {
+  refusals.push('contract_paths cannot be read, so a change to the contract cannot be ruled out');
+} else if (contract.length > 0 && (prComments === null || ownerApproval(prComments) === null)) {
+  contractWait = true;
+  refusals.push(
+    `it changes the contract (${contract.slice(0, 5).join(', ')}${contract.length > 5 ? ', …' : ''}); it merges once a comment headed \`Owner decision\` that begins \`approve\` approves it`
+  );
 }
 
 /** A commit's tree id, or '' when git does not know it. */
@@ -217,7 +232,10 @@ if (alreadyMerged) {
   comment(`Loop review: merged (route: ${route}) outside the merge gate. The gate's own checks, for the record:\n\n${list || '- all held'}`);
   emit({ outcome: 'merged', reason: 'the pull request was already merged when the gate ran' });
 } else if (refusals.length > 0) {
-  comment(`Loop review: not merged (route: ${route}). The merge gate refused the reviewer's merge:\n\n${list}\n\nThe next lap continues this pull request.`);
+  // A contract change waits for the owner, not for another lap: the label keeps laps off it.
+  if (contractWait && prUrl !== '') run(['gh', 'pr', 'edit', prUrl, '--add-label', 'needs-owner']);
+  const next = contractWait ? 'It waits for the owner (labelled `needs-owner`).' : 'The next lap continues this pull request.';
+  comment(`Loop review: not merged (route: ${route}). The merge gate refused the reviewer's merge:\n\n${list}\n\n${next}`);
   emit({ outcome: 'refused', reason: refusals.join('; ') });
 } else {
   const checks = awaitRequiredChecks(landSha);

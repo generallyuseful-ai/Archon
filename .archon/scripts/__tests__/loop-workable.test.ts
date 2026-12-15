@@ -4,6 +4,7 @@ import {
   references,
   dependencies,
   heldBy,
+  ownerApproval,
   workability,
   type BoardItem,
 } from '../../workflows/sdlc/.shared/workable';
@@ -161,5 +162,28 @@ describe('heldBy (sigma-ref #1459)', () => {
     expect(result.workable).toEqual([]);
     expect(result.waiting).toContainEqual({ kind: 'pull', number: 20, why: 'held: Manager decision: hold for v0.9.0' });
     expect(result.waiting).toContainEqual({ kind: 'issue', number: 10, why: 'delivered by pull request #20' });
+  });
+});
+
+describe('ownerApproval (sigma-ref #1607)', () => {
+  const at = (h: number, body: string): BoardItem['comments'][number] => ({ body, createdAt: hoursAgo(h) });
+
+  it('approves on an owner decision that begins approve', () => {
+    expect(ownerApproval([at(1, 'Owner decision: approve the new endpoint')])).toBe('Owner decision: approve the new endpoint');
+    expect(ownerApproval([at(1, '**Owner decision:** approved')])).toBe('**Owner decision:** approved');
+  });
+
+  it('a manager decision is not an approval', () => {
+    expect(ownerApproval([at(1, 'Manager decision: approve the new endpoint')])).toBeNull();
+  });
+
+  it('the latest owner decision governs', () => {
+    expect(ownerApproval([at(3, 'Owner decision: approve'), at(1, 'Owner decision: not yet, change the status')])).toBeNull();
+    expect(ownerApproval([at(3, 'Owner decision: not yet'), at(1, 'Owner decision: approve')])).toBe('Owner decision: approve');
+  });
+
+  it('ignores comments that only mention approval', () => {
+    expect(ownerApproval([at(1, 'I approve'), at(2, 'Owner decision: the reviewer may approve')])).toBeNull();
+    expect(ownerApproval([])).toBeNull();
   });
 });

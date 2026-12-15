@@ -36,6 +36,13 @@ inputs:
       Root-anchored path patterns only the owner may change (`*` within a
       segment, `**` across segments), comma-separated. The merge gate refuses a
       pull request that touches one. Empty or "none" protects nothing.
+  contract_paths:
+    default: ""
+    description: >-
+      Root-anchored path patterns that make up the product's contract (same
+      syntax as protected_paths). The merge gate refuses a pull request that
+      touches one until a comment headed `Owner decision` that begins `approve`
+      approves it, and labels it needs-owner. Empty or "none" gates nothing.
   merge:
     default: auto
     description: >-
@@ -336,6 +343,7 @@ nodes:
       review_started: "$evidence.output.checked_at"
       files: "$subject.output.files"
       protected_paths: "$INPUTS.protected_paths"
+      contract_paths: "$INPUTS.contract_paths"
     output_format:
       type: object
       properties:

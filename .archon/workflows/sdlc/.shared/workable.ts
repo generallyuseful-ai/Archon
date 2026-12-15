@@ -81,6 +81,25 @@ export function heldBy(comments: readonly BoardComment[]): string | null {
   return latest?.holds ? latest.line : null;
 }
 
+/**
+ * The owner's approval of a contract change (sigma-ref #1607): the latest comment headed
+ * `Owner decision` begins `approve` (`Owner decision: approve the new endpoint`). A later
+ * owner decision that does not begin `approve` withdraws it. Returns its first line, or null.
+ */
+export function ownerApproval(comments: readonly BoardComment[]): string | null {
+  let latest: { line: string; approves: boolean; at: number } | null = null;
+  for (const comment of comments) {
+    const line = comment.body.trimStart().split(/\r?\n/, 1)[0] ?? '';
+    const heading = /^[#*\s]*owner decision\b[*\s]*:?[*\s]*(.*)$/i.exec(line);
+    if (heading === null) continue;
+    const at = Date.parse(comment.createdAt);
+    const when = Number.isNaN(at) ? 0 : at;
+    if (latest !== null && when < latest.at) continue;
+    latest = { line: line.trim(), approves: /^approved?\b/i.test(heading[1] ?? ''), at: when };
+  }
+  return latest?.approves ? latest.line : null;
+}
+
 /** `Depends on: #12, #14` lines, as pick reads them. */
 export function dependencies(body: string): number[] {
   const found: number[] = [];
