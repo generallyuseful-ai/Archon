@@ -268,7 +268,7 @@ nodes:
     trigger_rule: all_done
     # A lap with nothing to do (pick routes none, or another run holds the claim)
     # skips everything after the claim; handoff skips with it (sigma-ref #1359).
-    when: "$pick.output.route != none && $claim.output.held == true"
+    when: "$pick.output.route != 'none' && $claim.output.held == 'true'"
     with:
       builder: { from: "$build.output", if_skipped: "" }
       # A complex lap that stopped short of a pull request still produced a
