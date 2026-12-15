@@ -252,7 +252,14 @@ function evaluateAtom(
   if (operator === '==' || operator === '!=') {
     result = operator === '==' ? actual === expected : actual !== expected;
   } else {
-    // Numeric comparison
+    // Numeric comparison. A `$LOOP_PREV` ref with no previous round (iteration 1, or the
+    // node did not run last round) has no number to compare: the atom is false, not a
+    // parse error, so `when: "$LOOP_PREV.threads.output.open > 0"` skips round 1 cleanly
+    // (sigma-ref #1624).
+    if (ref.kind === 'loop_prev' && actual === '' && !loopPrevOutputs?.has(ref.nodeId)) {
+      getLog().debug({ expr }, 'condition_loop_prev_absent');
+      return { result: false, parsed: true };
+    }
     const actualNum = parseFloat(actual);
     const expectedNum = parseFloat(expected);
     if (!Number.isFinite(actualNum) || !Number.isFinite(expectedNum)) {
