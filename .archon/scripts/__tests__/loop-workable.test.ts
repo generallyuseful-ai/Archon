@@ -3,6 +3,7 @@ import {
   closes,
   references,
   dependencies,
+  heldBy,
   workability,
   type BoardItem,
 } from '../../workflows/sdlc/.shared/workable';
@@ -128,5 +129,37 @@ describe('loop launch gate', () => {
     expect(held.workable).toEqual([]);
     const free = workability({ issues: [item(1)], pulls: [item(28, { body: 'Refs #1' })] }, 6, now);
     expect(free.workable).toEqual([{ kind: 'pull', number: 28 }]);
+  });
+});
+
+describe('heldBy (sigma-ref #1459)', () => {
+  const at = (h: number, body: string): BoardItem['comments'][number] => ({ body, createdAt: hoursAgo(h) });
+
+  it('holds on a decision that begins hold', () => {
+    expect(heldBy([at(2, 'Manager decision: hold for v0.9.0')])).toBe('Manager decision: hold for v0.9.0');
+    expect(heldBy([at(2, '## Owner decision\n\nhold until the paper moves')])).toBeNull();
+    expect(heldBy([at(2, '**Owner decision:** hold until the paper moves')])).toBe('**Owner decision:** hold until the paper moves');
+  });
+
+  it('a later decision that does not begin hold lifts it', () => {
+    expect(heldBy([at(3, 'Manager decision: hold for v0.9.0'), at(1, 'Manager decision: release into v0.9.0')])).toBeNull();
+    expect(heldBy([at(1, 'Manager decision: hold for v0.9.0'), at(3, 'Owner decision: merge it')])).toBe('Manager decision: hold for v0.9.0');
+  });
+
+  it('ignores comments that are not decisions, and decisions that only mention a hold', () => {
+    expect(heldBy([at(1, 'Please hold this'), at(2, 'Loop review: hold on')])).toBeNull();
+    expect(heldBy([at(1, 'Manager decision: the two check changes are granted; no hold')])).toBeNull();
+    expect(heldBy([])).toBeNull();
+  });
+
+  it('a held pull request waits, and so does the issue it delivers', () => {
+    const board = {
+      issues: [item(10)],
+      pulls: [item(20, { body: 'Closes #10', comments: [at(1, 'Manager decision: hold for v0.9.0')] })],
+    };
+    const result = workability(board, 6, now);
+    expect(result.workable).toEqual([]);
+    expect(result.waiting).toContainEqual({ kind: 'pull', number: 20, why: 'held: Manager decision: hold for v0.9.0' });
+    expect(result.waiting).toContainEqual({ kind: 'issue', number: 10, why: 'delivered by pull request #20' });
   });
 });

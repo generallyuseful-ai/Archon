@@ -26,6 +26,7 @@ import {
   untestedMerge,
 } from '../../.shared/merge-gate.ts';
 import { protectedFiles } from '../../.shared/protected-paths.ts';
+import { heldBy } from '../../.shared/workable.ts';
 
 const prUrl = trimmed(process.env.INPUTS_PR);
 const named = trimmed(process.env.INPUTS_SHA);
@@ -80,6 +81,15 @@ if (report.pr !== '' && prNumber(report.pr) !== prNumber(prUrl)) refusals.push(`
 const owned = protectedFiles(text(process.env.INPUTS_PROTECTED_PATHS), prFiles);
 if (owned === 'invalid') refusals.push('protected_paths cannot be read, so a change to an owner-only file cannot be ruled out');
 else if (owned.length > 0) refusals.push(`it changes ${owned.slice(0, 5).join(', ')}, which only the owner changes; the owner merges it by hand if it is intended`);
+
+// A pull request a decision comment holds out of the loop never merges through it (sigma-ref #1459).
+const discussion = prUrl === '' ? null : run(['gh', 'pr', 'view', prUrl, '--json', 'comments']);
+if (discussion?.code !== 0) {
+  refusals.push('its comments cannot be read, so a decision holding it cannot be ruled out');
+} else {
+  const held = heldBy((JSON.parse(discussion.out) as { comments?: { body: string; createdAt: string }[] }).comments ?? []);
+  if (held !== null) refusals.push(`a decision holds it (${held.slice(0, 120)}); a later decision that does not begin \`hold\` lifts it`);
+}
 
 /** A commit's tree id, or '' when git does not know it. */
 const treeOf = (commit: string): string => {
@@ -188,7 +198,7 @@ function awaitRequiredChecks(commit: string): { failed: string[]; pending: strin
     const pending: string[] = [];
     for (const name of names) {
       const s = state.get(name);
-      if (s === undefined || s.status !== 'completed') pending.push(name);
+      if (s?.status !== 'completed') pending.push(name);
       else if (!['success', 'skipped', 'neutral'].includes(s.conclusion)) failed.push(`${name} (${s.conclusion})`);
     }
     if (failed.length > 0) return { failed, pending: [] };

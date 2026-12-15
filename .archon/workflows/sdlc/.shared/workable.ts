@@ -5,7 +5,7 @@
  * costs a pick, a worktree and a database run, and a backlog that is one long chain of
  * dependencies leaves most parallel laps with nothing. This mirrors the pick rules that
  * are facts rather than judgement: an item with a live claim is taken, an item labelled
- * `needs-owner` waits for the owner, an issue waits for its `Depends on:` items, and the
+ * `needs-owner` waits for the owner, a pull request a decision comment holds waits, an issue waits for its `Depends on:` items, and the
  * issues the manager keeps for itself are not work. Anything it is unsure of counts as
  * workable, so the gate can only skip laps that would have picked nothing.
  */
@@ -60,6 +60,26 @@ export const OWNER_LABEL = 'needs-owner';
 
 /** Issues the manager keeps for its own records. They hold questions and metrics, not work. */
 export const MANAGER_TITLES = new Set(['Owner decisions needed', 'Loop metrics']);
+
+/**
+ * A decision comment that holds a pull request out of the loop (sigma-ref #1459): the latest
+ * comment headed `Manager decision` or `Owner decision`, when that decision begins `hold`
+ * (`Manager decision: hold for v0.9.0`). A later decision that does not begin `hold` lifts it.
+ * Returns the holding comment's first line, or null when nothing holds the item.
+ */
+export function heldBy(comments: readonly BoardComment[]): string | null {
+  let latest: { line: string; holds: boolean; at: number } | null = null;
+  for (const comment of comments) {
+    const line = comment.body.trimStart().split(/\r?\n/, 1)[0] ?? '';
+    const heading = /^[#*\s]*(?:manager|owner) decision\b[*\s]*:?[*\s]*(.*)$/i.exec(line);
+    if (heading === null) continue;
+    const at = Date.parse(comment.createdAt);
+    const when = Number.isNaN(at) ? 0 : at;
+    if (latest !== null && when < latest.at) continue;
+    latest = { line: line.trim(), holds: /^hold\b/i.test(heading[1] ?? ''), at: when };
+  }
+  return latest?.holds ? latest.line : null;
+}
 
 /** `Depends on: #12, #14` lines, as pick reads them. */
 export function dependencies(body: string): number[] {
@@ -147,7 +167,9 @@ export function workability(
     const owner = pull.labels.includes(OWNER_LABEL) ||
       linked.some(n => board.issues.find(i => i.number === n)?.labels.includes(OWNER_LABEL));
     const holder = claimed.get(`pull:${pull.number}`) ?? linked.map(n => claimed.get(`issue:${n}`)).find(Boolean);
+    const held = heldBy(pull.comments);
     if (owner) waiting.push({ kind: 'pull', number: pull.number, why: OWNER_LABEL });
+    else if (held !== null) waiting.push({ kind: 'pull', number: pull.number, why: `held: ${held}` });
     else if (holder) waiting.push({ kind: 'pull', number: pull.number, why: `claimed by run ${holder}` });
     else workable.push({ kind: 'pull', number: pull.number });
   }
