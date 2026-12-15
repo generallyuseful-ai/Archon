@@ -36,6 +36,12 @@ inputs:
       Root-anchored path patterns only the owner may change (`*` within a
       segment, `**` across segments), comma-separated. The merge gate refuses a
       pull request that touches one. Empty or "none" protects nothing.
+  milestone:
+    default: ""
+    description: >-
+      The milestone a release scopes the loop to. When set, pick starts only
+      open issues in it and continues only pull requests whose work item is in
+      it, and routes none otherwise. Empty means the whole board.
   contract_paths:
     default: ""
     description: >-

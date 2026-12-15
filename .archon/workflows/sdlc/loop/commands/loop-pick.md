@@ -34,6 +34,10 @@ After you choose, the loop claims the item for you; if another run claimed it in
 moment, the oldest claim keeps it and this run does nothing. You never write claim comments
 yourself.
 
+## Scope
+
+The release milestone is `$INPUTS.milestone` (empty means the whole board). When it is set, every rule below applies only inside it: start only an open issue whose milestone is that one, and continue only a pull request that is in it or whose work item (the issue it closes or references) is in it. Read each item's milestone (`--json milestone`). When nothing in the milestone is actionable, the route is `none`, even if work outside it is: say in `reason` which items in the milestone wait on what.
+
 ## Choose (finish before you start)
 
 1. **Continue** an open pull request this loop owns (its branch starts with `archon/`, or it carries this loop's comments) that has review findings not yet addressed, red CI, a merge conflict, is a draft, is approved but unmerged, or whose latest `Loop review:` says `not merged` (the merge gate refused it). A ready pull request with nothing outstanding and no review since its last commit is also `continue`: the builder will leave it alone and the reviewers will take it.

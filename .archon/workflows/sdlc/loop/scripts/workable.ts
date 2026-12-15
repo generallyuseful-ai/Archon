@@ -44,10 +44,11 @@ function items(raw: unknown): BoardItem[] {
           url: str(comment.url),
         }))
       : [],
+    milestone: str((row.milestone as { title?: unknown } | null)?.title),
   }));
 }
 
-const fields = 'number,title,body,labels,comments';
+const fields = 'number,title,body,labels,comments,milestone';
 const board = {
   issues: items(gh(['issue', 'list', '--state', 'open', '--limit', '200', '--json', fields])),
   pulls: items(gh(['pr', 'list', '--state', 'open', '--limit', '100', '--json', fields])),
@@ -58,7 +59,13 @@ const endedRuns = new Set(
     .map(run => run.trim())
     .filter(run => run !== '')
 );
-const result = workability(board, expiryHours(trimmed(process.env.INPUTS_CLAIM_HOURS)), Date.now(), endedRuns);
+const result = workability(
+  board,
+  expiryHours(trimmed(process.env.INPUTS_CLAIM_HOURS)),
+  Date.now(),
+  endedRuns,
+  trimmed(process.env.INPUTS_MILESTONE)
+);
 for (const claim of result.ended) {
   const id = /#issuecomment-(\d+)$/.exec(claim.url)?.[1];
   if (id === undefined) continue;

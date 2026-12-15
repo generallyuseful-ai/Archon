@@ -25,6 +25,8 @@ export interface BoardItem {
   readonly body: string;
   readonly labels: readonly string[];
   readonly comments: readonly BoardComment[];
+  /** The item's milestone title, '' when it has none. */
+  readonly milestone?: string;
 }
 
 export interface Board {
@@ -151,8 +153,11 @@ export function workability(
   board: Board,
   expiryHours: number,
   now = Date.now(),
-  endedRuns: ReadonlySet<string> = new Set()
+  endedRuns: ReadonlySet<string> = new Set(),
+  milestone = ''
 ): Workability {
+  // A release scopes the loop to its milestone (sigma-ref #1615): outside it, nothing is work.
+  const inScope = (item: BoardItem): boolean => milestone === '' || (item.milestone ?? '') === milestone;
   const openIssues = new Set(board.issues.map(item => item.number));
   const openPulls = new Set(board.pulls.map(item => item.number));
   const claims: LiveClaim[] = [];
@@ -187,7 +192,10 @@ export function workability(
       linked.some(n => board.issues.find(i => i.number === n)?.labels.includes(OWNER_LABEL));
     const holder = claimed.get(`pull:${pull.number}`) ?? linked.map(n => claimed.get(`issue:${n}`)).find(Boolean);
     const held = heldBy(pull.comments);
-    if (owner) waiting.push({ kind: 'pull', number: pull.number, why: OWNER_LABEL });
+    const scoped =
+      inScope(pull) || linked.some(n => board.issues.find(i => i.number === n && i.milestone === milestone) !== undefined);
+    if (!scoped) waiting.push({ kind: 'pull', number: pull.number, why: `outside ${milestone}` });
+    else if (owner) waiting.push({ kind: 'pull', number: pull.number, why: OWNER_LABEL });
     else if (held !== null) waiting.push({ kind: 'pull', number: pull.number, why: `held: ${held}` });
     else if (holder) waiting.push({ kind: 'pull', number: pull.number, why: `claimed by run ${holder}` });
     else workable.push({ kind: 'pull', number: pull.number });
@@ -196,7 +204,8 @@ export function workability(
     const blockers = dependencies(issue.body).filter(n => openIssues.has(n) || openPulls.has(n));
     const holder = claimed.get(`issue:${issue.number}`);
     let why: string | null = null;
-    if (MANAGER_TITLES.has(issue.title.trim())) why = "the manager's own record";
+    if (!inScope(issue)) why = `outside ${milestone}`;
+    else if (MANAGER_TITLES.has(issue.title.trim())) why = "the manager's own record";
     else if (issue.labels.includes(OWNER_LABEL)) why = OWNER_LABEL;
     else if (deliveredBy.has(issue.number)) why = `delivered by pull request #${deliveredBy.get(issue.number)}`;
     else if (holder) why = `claimed by run ${holder}`;

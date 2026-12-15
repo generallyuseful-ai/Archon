@@ -187,3 +187,33 @@ describe('ownerApproval (sigma-ref #1607)', () => {
     expect(ownerApproval([])).toBeNull();
   });
 });
+
+describe('the release milestone fences the board (sigma-ref #1615)', () => {
+  it('outside the milestone nothing is work; inside, the usual rules hold', () => {
+    const board = {
+      issues: [item(1, { milestone: 'v0.11.0' }), item(2, { milestone: 'unscheduled' }), item(3)],
+      pulls: [
+        item(10, { body: 'Closes #1' }),
+        item(11, { body: 'Closes #2' }),
+        item(12, { body: 'no issue', milestone: 'v0.11.0' }),
+      ],
+    };
+    const result = workability(board, 6, now, new Set(), 'v0.11.0');
+    expect(result.workable).toEqual([
+      { kind: 'pull', number: 10 },
+      { kind: 'pull', number: 12 },
+    ]);
+    expect(result.waiting).toContainEqual({ kind: 'pull', number: 11, why: 'outside v0.11.0' });
+    expect(result.waiting).toContainEqual({ kind: 'issue', number: 2, why: 'outside v0.11.0' });
+    expect(result.waiting).toContainEqual({ kind: 'issue', number: 3, why: 'outside v0.11.0' });
+    expect(result.waiting).toContainEqual({ kind: 'issue', number: 1, why: 'delivered by pull request #10' });
+  });
+
+  it('no milestone keeps the whole board', () => {
+    const board = { issues: [item(2, { milestone: 'unscheduled' }), item(3)], pulls: [] };
+    expect(workability(board, 6, now).workable).toEqual([
+      { kind: 'issue', number: 2 },
+      { kind: 'issue', number: 3 },
+    ]);
+  });
+});
