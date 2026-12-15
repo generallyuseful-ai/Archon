@@ -253,6 +253,9 @@ nodes:
     runtime: bun
     depends_on: [check-app, evidence]
     trigger_rule: all_done
+    # A lap with nothing to do (pick routes none, or another run holds the claim)
+    # skips everything after the claim; handoff skips with it (sigma-ref #1359).
+    when: "$pick.output.route != none && $claim.output.held == true"
     with:
       builder: { from: "$build.output", if_skipped: "" }
       # A complex lap that stopped short of a pull request still produced a
@@ -260,7 +263,7 @@ nodes:
       # the reviewer posts it so the next lap starts from it.
       ship: { from: "$ship.output", if_skipped: "" }
       app_check: "$check-app.output"
-      evidence_problems: "$evidence.output.problems"
+      evidence_problems: { from: "$evidence.output.problems", if_skipped: "" }
 
   - id: review
     command: loop-review
@@ -315,6 +318,9 @@ nodes:
   - id: land
     script: land
     runtime: bun
+    # The gate waits up to LAND_CHECKS_WAIT_S (default 30 min) for required checks;
+    # the 120 s script default cut that wait short (sigma-ref #1604).
+    timeout: 2100000
     depends_on: [subject, check-app, evidence, review]
     when: "$review.output.outcome == 'merge' && $INPUTS.merge == 'auto'"
     with:
