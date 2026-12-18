@@ -83,23 +83,65 @@ export function heldBy(comments: readonly BoardComment[]): string | null {
   return latest?.holds ? latest.line : null;
 }
 
+/** The latest comment headed `<who> decision` whose text after the heading matches `first`. */
+function latestDecision(
+  comments: readonly BoardComment[],
+  who: 'owner' | 'manager',
+  first = /^/
+): { line: string; text: string } | null {
+  const pattern = new RegExp(`^[#*\\s]*${who} decision\\b[*\\s]*:?[*\\s]*(.*)$`, 'i');
+  let latest: { line: string; text: string; at: number } | null = null;
+  for (const comment of comments) {
+    const line = comment.body.trimStart().split(/\r?\n/, 1)[0] ?? '';
+    const heading = pattern.exec(line);
+    if (heading === null || !first.test(heading[1] ?? '')) continue;
+    const at = Date.parse(comment.createdAt);
+    const when = Number.isNaN(at) ? 0 : at;
+    if (latest !== null && when < latest.at) continue;
+    latest = { line: line.trim(), text: heading[1] ?? '', at: when };
+  }
+  return latest === null ? null : { line: latest.line, text: latest.text };
+}
+
+const APPROVES = /^approved?\b/i;
+
 /**
  * The owner's approval of a contract change (sigma-ref #1607): the latest comment headed
  * `Owner decision` begins `approve` (`Owner decision: approve the new endpoint`). A later
  * owner decision that does not begin `approve` withdraws it. Returns its first line, or null.
  */
 export function ownerApproval(comments: readonly BoardComment[]): string | null {
-  let latest: { line: string; approves: boolean; at: number } | null = null;
-  for (const comment of comments) {
-    const line = comment.body.trimStart().split(/\r?\n/, 1)[0] ?? '';
-    const heading = /^[#*\s]*owner decision\b[*\s]*:?[*\s]*(.*)$/i.exec(line);
-    if (heading === null) continue;
-    const at = Date.parse(comment.createdAt);
-    const when = Number.isNaN(at) ? 0 : at;
-    if (latest !== null && when < latest.at) continue;
-    latest = { line: line.trim(), approves: /^approved?\b/i.test(heading[1] ?? ''), at: when };
-  }
-  return latest?.approves ? latest.line : null;
+  const latest = latestDecision(comments, 'owner');
+  return latest !== null && APPROVES.test(latest.text) ? latest.line : null;
+}
+
+/**
+ * The classes of a contract-path change that the rubric on sigma-ref #1674 does not count as a
+ * meaningful contract change. Only these let the manager release a pull request the gate holds.
+ */
+export const RELEASE_CLASSES = ['docs match the wire', 'wording', 'additive', 'internal'] as const;
+export type ReleaseClass = (typeof RELEASE_CLASSES)[number];
+
+/**
+ * What releases a pull request the contract gate holds (sigma-ref #1607, #1674). The owner
+ * outranks the manager: when any comment is headed `Owner decision`, the latest one governs,
+ * releasing when it begins `approve` and holding otherwise, whatever the manager said. With no
+ * owner decision, the latest `Manager decision` that begins `approve` releases it only when
+ * its first line names a class from RELEASE_CLASSES (`Manager decision: approve (wording):
+ * refusal text only`); one that names none releases nothing. Returns who released it, the
+ * line, and for the manager the class, or null.
+ */
+export function contractRelease(
+  comments: readonly BoardComment[]
+): { by: 'owner'; line: string } | { by: 'manager'; line: string; class: ReleaseClass } | null {
+  const owner = latestDecision(comments, 'owner');
+  if (owner !== null) return APPROVES.test(owner.text) ? { by: 'owner', line: owner.line } : null;
+  const manager = latestDecision(comments, 'manager', APPROVES);
+  if (manager === null) return null;
+  const named = RELEASE_CLASSES.find(name =>
+    new RegExp(`(^|[^a-z])${name.replace(/ /g, '\\s+')}([^a-z]|$)`, 'i').test(manager.text)
+  );
+  return named === undefined ? null : { by: 'manager', line: manager.line, class: named };
 }
 
 /** `Depends on: #12, #14` lines, as pick reads them. */

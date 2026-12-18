@@ -26,7 +26,7 @@ import {
   untestedMerge,
 } from '../../.shared/merge-gate.ts';
 import { protectedFiles } from '../../.shared/protected-paths.ts';
-import { heldBy, ownerApproval } from '../../.shared/workable.ts';
+import { contractRelease, heldBy, RELEASE_CLASSES } from '../../.shared/workable.ts';
 
 const prUrl = trimmed(process.env.INPUTS_PR);
 const named = trimmed(process.env.INPUTS_SHA);
@@ -83,7 +83,8 @@ if (owned === 'invalid') refusals.push('protected_paths cannot be read, so a cha
 else if (owned.length > 0) refusals.push(`it changes ${owned.slice(0, 5).join(', ')}, which only the owner changes; the owner merges it by hand if it is intended`);
 
 // A pull request a decision comment holds out of the loop never merges through it (sigma-ref #1459),
-// and a change to the product's contract waits for the owner's approval (sigma-ref #1607).
+// and a change to the product's contract waits for the owner's approval (sigma-ref #1607), or for
+// the manager's release of a change the rubric on sigma-ref #1674 does not count as meaningful.
 const discussion = prUrl === '' ? null : run(['gh', 'pr', 'view', prUrl, '--json', 'comments']);
 const prComments =
   discussion?.code === 0
@@ -99,10 +100,10 @@ let contractWait = false;
 const contract = protectedFiles(text(process.env.INPUTS_CONTRACT_PATHS), prFiles);
 if (contract === 'invalid') {
   refusals.push('contract_paths cannot be read, so a change to the contract cannot be ruled out');
-} else if (contract.length > 0 && (prComments === null || ownerApproval(prComments) === null)) {
+} else if (contract.length > 0 && (prComments === null || contractRelease(prComments) === null)) {
   contractWait = true;
   refusals.push(
-    `it changes the contract (${contract.slice(0, 5).join(', ')}${contract.length > 5 ? ', …' : ''}); it merges once a comment headed \`Owner decision\` that begins \`approve\` approves it`
+    `it changes the contract (${contract.slice(0, 5).join(', ')}${contract.length > 5 ? ', …' : ''}); it merges once a comment headed \`Owner decision\` that begins \`approve\` approves it, or a comment headed \`Manager decision\` that begins \`approve\` names its class (${RELEASE_CLASSES.join(', ')}; sigma-ref #1674)`
   );
 }
 

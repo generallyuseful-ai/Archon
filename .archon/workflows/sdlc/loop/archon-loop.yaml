@@ -48,7 +48,10 @@ inputs:
       Root-anchored path patterns that make up the product's contract (same
       syntax as protected_paths). The merge gate refuses a pull request that
       touches one until a comment headed `Owner decision` that begins `approve`
-      approves it, and labels it needs-owner. Empty or "none" gates nothing.
+      approves it, or, with no owner decision on it, a comment headed
+      `Manager decision` that begins `approve` and names the change's class from
+      the rubric on sigma-ref #1674 (docs match the wire, wording, additive,
+      internal); it labels a held one needs-owner. Empty or "none" gates nothing.
   merge:
     default: auto
     description: >-

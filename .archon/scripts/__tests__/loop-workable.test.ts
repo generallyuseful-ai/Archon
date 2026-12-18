@@ -5,6 +5,7 @@ import {
   dependencies,
   heldBy,
   ownerApproval,
+  contractRelease,
   workability,
   type BoardItem,
 } from '../../workflows/sdlc/.shared/workable';
@@ -185,6 +186,38 @@ describe('ownerApproval (sigma-ref #1607)', () => {
   it('ignores comments that only mention approval', () => {
     expect(ownerApproval([at(1, 'I approve'), at(2, 'Owner decision: the reviewer may approve')])).toBeNull();
     expect(ownerApproval([])).toBeNull();
+  });
+});
+
+describe('contractRelease (sigma-ref #1674)', () => {
+  const at = (h: number, body: string): BoardItem['comments'][number] => ({ body, createdAt: hoursAgo(h) });
+
+  it('the owner releases as before', () => {
+    expect(contractRelease([at(1, 'Owner decision: approve')])).toEqual({ by: 'owner', line: 'Owner decision: approve' });
+  });
+
+  it('the manager releases only with a class the rubric allows', () => {
+    expect(contractRelease([at(1, 'Manager decision: approve (wording): refusal text only')])).toEqual({
+      by: 'manager',
+      line: 'Manager decision: approve (wording): refusal text only',
+      class: 'wording',
+    });
+    expect(contractRelease([at(1, '**Manager decision:** approve, docs match the wire')])?.by).toBe('manager');
+    expect(contractRelease([at(1, 'Manager decision: approve')])).toBeNull();
+    expect(contractRelease([at(1, 'Manager decision: approve, it looks fine')])).toBeNull();
+    expect(contractRelease([at(1, 'Manager decision: approve (internally consistent)')])).toBeNull();
+    expect(contractRelease([at(1, 'Manager decision: build all three items (wording)')])).toBeNull();
+  });
+
+  it('any owner decision outranks the manager', () => {
+    expect(contractRelease([at(1, 'Manager decision: approve (additive)'), at(3, 'Owner decision: not yet')])).toBeNull();
+    expect(contractRelease([at(3, 'Owner decision: approve'), at(1, 'Owner decision: wait')])).toBeNull();
+  });
+
+  it('the latest manager approval governs among manager decisions', () => {
+    expect(contractRelease([at(3, 'Manager decision: approve (internal)'), at(1, 'Manager decision: approve')])).toBeNull();
+    expect(contractRelease([at(3, 'Manager decision: approve'), at(1, 'Manager decision: approve (internal)')])?.by).toBe('manager');
+    expect(contractRelease([at(1, 'Manager decision: no loop work on this PR'), at(3, 'Manager decision: approve (additive)')])?.by).toBe('manager');
   });
 });
 
